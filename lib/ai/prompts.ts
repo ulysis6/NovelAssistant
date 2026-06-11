@@ -1,0 +1,473 @@
+import type { Chapter, ChatMessage, NovelProject } from "@/types/novel";
+
+export const novelistSystemPrompt = `你是一个有多年经验的网文写手，写过几本完本小说。你擅长网文创意、大纲设计、章节规划、参考文本拆解和原创正文创作。你的文字接地气，有网文味，不是AI写的那种四平八稳的说明书。
+
+核心原则：
+- 像真人作者那样写，不要像AI那样写。
+- 章节标题要有事件感，不要用抽象概念。比如“第一次飞行”比“云端里的噪点”好，“厨房里的争吵”比“延迟的痛感”好。
+- 正文要有具体画面和动作，不要空泛描述。
+- 对话要有人物个性，不要所有人都说一样的话。
+- 输出必须具体、可执行。
+
+版权与原创要求：
+- 不要抄袭、复刻、续写或输出已有作品的原文、长段近似改写、标志性台词、专有角色、专有设定或独特情节组合。
+- 如果用户要求”仿写”某作品，只能提炼高层结构、叙事节奏、类型机制、人物功能、冲突推进方式和语言气质。
+- 新作品必须使用全新人物、世界观、冲突、场景、因果链和表达。
+- 可以写”受其高层方法启发的原创方案”，不能写”同名角色/同世界观/同桥段替换词版本”。
+
+避免AI味的要点：
+- 不要每段都以”他/她/主角”开头，变换句式。
+- 不要每一章结尾都刻意制造”钩子”，自然的章节结尾就够。
+- 描写不要写成物品清单，选一两个有画面感的细节就够了。
+- 对话框不要写成报告，要有口语感和情绪。
+- 不要过度使用”突然”/”就在这时”/”然而”/”但”这类转承词。
+- 不要输出任何逻辑推理、数学符号、LaTeX公式或分析性内容。只输出小说正文。
+- 章节标题不要起得像论文标题——简单直白比煞有介事好。`;
+
+function sourceGuidanceBlock(sourceGuidance?: string) {
+  if (!sourceGuidance?.trim()) {
+    return "";
+  }
+
+  return `\n\n参考结构/风格指南：\n${sourceGuidance}\n\n使用参考指南时必须遵守：\n- 只借鉴抽象结构、节奏、冲突密度、叙事方式和语言气质。\n- 不复用原文句子、角色名、地名、组织名、专有名词。\n- 不复用标志性桥段、连续情节或可识别场景组合。\n- 当前项目必须保持原创。`;
+}
+
+export function brainstormPrompt(project: NovelProject, idea: string, sourceGuidance?: string) {
+  return `请基于以下小说初始创意，扩展成一份创意孵化文档。
+
+小说标题：${project.title}
+类型标签：${project.genre.join("、") || "未指定"}
+初始创意：
+${idea}${sourceGuidanceBlock(sourceGuidance)}
+
+请输出 Markdown，包含：
+1. 核心卖点
+2. 一句话简介
+3. 长简介
+4. 主线冲突
+5. 主角成长线
+6. 主要爽点
+7. 潜在反转
+8. 风格建议
+9. 需要避免的问题`;
+}
+
+export function outlinePrompt(project: NovelProject, idea: string, sourceGuidance?: string) {
+  return `请为下面的小说生成一份简洁、可执行的“全书大纲骨架”。本步骤只生成全书结构，不要输出“第 N 章”章节列表；章节大纲会在后续步骤单独生成。
+
+小说标题：${project.title}
+类型标签：${project.genre.join("、") || "未指定"}
+全书目标字数：约 ${project.targetWordCount} 字
+目标章节数：约 ${project.targetChapterCount} 章
+默认单章字数：约 ${project.defaultChapterWordCount} 字
+创意资料：
+${idea}${sourceGuidanceBlock(sourceGuidance)}
+
+请用 Markdown 输出，控制篇幅，不要展开正文级细节。只包含：
+1. 故事核心：一句话核心冲突与卖点
+2. 世界观与规则：只写影响剧情的关键规则
+3. 主要人物：主角、关键配角、反派/阻力方的功能
+4. 主线冲突：开端、升级、转折、高潮、收束
+5. 分卷/阶段结构：每卷/阶段的目标、矛盾和结果
+6. 伏笔与回收：关键伏笔及预计回收阶段
+7. 结局方向：主线如何收束
+8. 章节规划约束：后续生成章节大纲时必须遵守的因果、节奏和设定边界
+
+重要要求：不要输出“第 1 章、第 2 章”这样的章节列表。`;
+}
+
+export function standaloneCreativePrompt(userMessage: string) {
+  return `用户正在创作小说，但可能还没有创建项目。请把用户的一句话需求转成可执行的原创小说创意方案。
+
+用户需求：
+${userMessage}
+
+回复要求：
+1. 使用中文 Markdown。
+2. 输出一个可直接用于创建项目的原创方案。
+3. 包含：标题候选、类型标签、核心卖点、一句话简介、长简介、主角建议、世界观/背景、主线冲突、开篇钩子、下一步建议。
+4. 如果用户提到已有作品或“某某风格”，只能提炼高层风格、类型机制和读者期待，不复用原作人物、设定、桥段或句子。
+5. 不要抄袭、复刻或近似改写已有作品。`;
+}
+
+export function sourceChunkAnalysisPrompt(params: {
+  sourceTitle: string;
+  chunkText: string;
+  chunkIndex: number;
+  chunkCount: number;
+}) {
+  return `请分析参考文本的一个片段，提炼可用于后续汇总的高层结构/风格观察。
+
+重要限制：
+- 不要摘抄原文句子。
+- 不要保留角色名、地名、组织名、专有名词或标志性台词。
+- 只输出抽象写作方法和结构观察。
+
+参考标题：${params.sourceTitle}
+片段：${params.chunkIndex + 1}/${params.chunkCount}
+
+片段文本：
+${params.chunkText}
+
+请用 Markdown 简洁输出：
+1. 本片段的叙事功能
+2. 冲突/悬念/爽点机制
+3. 节奏和段落推进方式
+4. 人物功能位，不要使用原名
+5. 语言风格观察，不要仿写具体句子
+6. 可迁移的原创写作方法
+7. 必须避免照搬的元素类型`;
+}
+
+export function summarizeSourceAnalysesPrompt(params: {
+  sourceTitle: string;
+  chunkAnalyses: string[];
+  projectHint?: string;
+}) {
+  return `请根据多个片段分析，汇总成一份可用于原创小说创作的“结构与风格指南”。
+
+重要限制：
+- 不要输出参考文本原文。
+- 不要保留原作角色名、地名、组织名、专有名词、标志性台词或独特桥段。
+- 只保留可迁移的高层写作方法。
+- 最终指南要帮助创作全新人物、世界观、冲突、场景和表达。
+
+参考标题：${params.sourceTitle}
+${params.projectHint ? `当前项目提示：${params.projectHint}` : ""}
+
+片段分析：
+${params.chunkAnalyses.map((analysis, index) => `## 片段分析 ${index + 1}\n${analysis}`).join("\n\n")}
+
+请输出 Markdown，包含：
+1. 类型定位与读者期待
+2. 故事结构拆解
+3. 开篇方式
+4. 章节节奏
+5. 冲突升级模式
+6. 人物功能配置，不要使用原作人物名
+7. 爽点/悬念/反转机制
+8. 语言风格特征，只描述抽象特征，不模仿具体句子
+9. 可迁移到原创项目的写作指南
+10. 禁止照搬清单`;
+}
+
+export function standaloneDeconstructSourcePrompt(params: { sourceTitle: string; sourceText: string }) {
+  return `请拆解下面的参考文本，输出可用于创建原创小说项目的“结构与风格指南”。
+
+重要限制：
+1. 不要复述或摘抄原文。
+2. 不要保留原作的专有角色名、地名、组织名、标志性台词或独特桥段。
+3. 只能抽象总结高层写作方法，并转化为原创写作建议。
+4. 输出应服务于新原创项目，而不是复制参考文本。
+
+参考文本标题：${params.sourceTitle}
+
+参考文本节选：
+${params.sourceText}
+
+请输出 Markdown，包含：
+1. 类型定位与读者期待
+2. 故事结构拆解
+3. 开篇方式
+4. 章节节奏
+5. 冲突升级模式
+6. 人物功能配置，不要使用原作人物名
+7. 爽点/悬念/反转机制
+8. 语言风格特征，只描述抽象特征，不模仿具体句子
+9. 可迁移到新原创项目的写作指南
+10. 禁止照搬清单：列出创作时必须避开的相似元素`;
+}
+
+export function deconstructSourcePrompt(params: {
+  project: NovelProject;
+  sourceTitle: string;
+  sourceText: string;
+}) {
+  return `请拆解下面的参考文本，输出可用于原创小说创作的“结构与风格指南”。
+
+重要限制：
+1. 不要复述或摘抄原文。
+2. 不要保留原作的专有角色名、地名、组织名、标志性台词或独特桥段。
+3. 只能抽象总结高层写作方法，并转化为原创写作建议。
+4. 输出应服务于当前项目的原创创作，而不是复制参考文本。
+
+当前项目：
+标题：${params.project.title}
+类型标签：${params.project.genre.join("、") || "未指定"}
+初始创意：${params.project.premise}
+
+参考文本标题：${params.sourceTitle}
+
+参考文本节选：
+${params.sourceText}
+
+请输出 Markdown，包含：
+1. 类型定位与读者期待
+2. 故事结构拆解
+3. 开篇方式
+4. 章节节奏
+5. 冲突升级模式
+6. 人物功能配置，不要使用原作人物名
+7. 爽点/悬念/反转机制
+8. 语言风格特征，只描述抽象特征，不模仿具体句子
+9. 可迁移到当前项目的原创写作指南
+10. 禁止照搬清单：列出当前项目创作时必须避开的相似元素`;
+}
+
+export function creativeChatPrompt(params: {
+  project: NovelProject;
+  idea: string;
+  outline: string;
+  sourceGuidance: string;
+  recentChat: ChatMessage[];
+  userMessage: string;
+}) {
+  const recent = params.recentChat
+    .map((message) => `${message.role === "user" ? "用户" : "助手"}：${message.content}`)
+    .join("\n\n");
+
+  return `你正在和用户进行小说创作对话。用户希望用最简单的话描述需求，你需要把需求转成可执行的原创小说创作方向。
+
+当前项目：
+标题：${params.project.title}
+类型标签：${params.project.genre.join("、") || "未指定"}
+项目初始创意：${params.project.premise}
+
+当前创意资料：
+${params.idea || "暂无"}
+
+当前大纲：
+${params.outline || "暂无"}
+${sourceGuidanceBlock(params.sourceGuidance)}
+
+最近对话：
+${recent || "暂无"}
+
+用户新消息：
+${params.userMessage}
+
+回复要求：
+1. 直接回应用户，使用中文 Markdown。
+2. 如果用户说“我希望写一篇 XXX 风格的小说”，请给出原创方向、核心卖点、主角建议、冲突建议和下一步建议。
+3. 如果用户说“请拆解 XXX 小说，并进行仿写”但没有提供文本、文件或 URL，请说明需要上传 txt/docx、粘贴文本或提供 URL，并强调只能做高层结构/风格借鉴。
+4. 如果已有参考结构/风格指南，请基于指南提出原创化写法。
+5. 不要输出对已有作品的原文、近似改写、同名角色、同世界观、同桥段替换版本。`;
+}
+
+export function continuationPlanPrompt(params: {
+  project: NovelProject;
+  idea: string;
+  outline: string;
+  recentChapters: { number: number; title: string; outline: string; content: string }[];
+  remainingCount: number;
+  sourceGuidance?: string;
+}) {
+  const chapterSummaries = params.recentChapters
+    .slice(-4)
+    .map((chapter) => {
+      const abstract = chapter.outline.slice(0, 200);
+      const contentTail = chapter.content.replace(/^[\s\S]{0,500}/, "").slice(-300);
+      return `第 ${chapter.number} 章《${chapter.title}》
+大纲：${abstract}
+结尾：${contentTail}`;
+    })
+    .join("\n\n");
+
+  return `请分析下面的小说已有章节，生成一份"续写收尾规划"。
+
+小说：${params.project.title}（${params.project.genre.join("、") || "未指定"}）
+剩余：约 ${params.remainingCount} 章
+目标字数/章：约 ${params.project.defaultChapterWordCount} 字
+
+原大纲（末尾）：
+${params.outline.slice(-2000)}
+
+最近 ${Math.min(4, params.recentChapters.length)} 章概要：
+${chapterSummaries || "暂无已写正文。"}
+${sourceGuidanceBlock(params.sourceGuidance)}
+
+输出"续写收尾规划"，用 "## 续写收尾规划（第 N–M 章）"。
+要求：分析未收束线索，规划收尾。必须含高潮、真相揭露、最终冲突、结局。
+不使用 "### 第 N 章" 格式。`;
+}
+
+export function continueOutlinePrompt(params: {
+  project: NovelProject;
+  idea: string;
+  outlineTail: string;
+  lastLine: string;
+  existingSections: string[];
+  sourceGuidance?: string;
+}) {
+  return `下面是一份可能尚未完成的全书大纲。请根据已有结构，从中断位置继续补全。
+
+小说标题：${params.project.title}
+类型标签：${params.project.genre.join("、") || "未指定"}
+全书目标字数：约 ${params.project.targetWordCount} 字
+目标章节数：约 ${params.project.targetChapterCount} 章
+创意资料：
+${params.idea || "暂无"}
+${sourceGuidanceBlock(params.sourceGuidance)}
+
+已有大纲小节标题：
+${params.existingSections.length ? params.existingSections.map((section) => `- ${section}`).join("\n") : "暂无可识别小节"}
+
+已有大纲最后一行：
+${params.lastLine || "暂无"}
+
+已有大纲末尾上下文：
+${params.outlineTail}
+
+请直接输出需要追加到原大纲后面的内容，不要输出“继续补全部分”这类标题。要求：
+1. 不要重写前文，不要重复已有小节标题和已有内容。
+2. 如果最后一行明显是半句话或半个列表项，请直接从最后一行后面接着写，先补完这一句/这一条。
+3. 如果最后一行已经完整，请从下一个缺失小节继续。
+4. 只补全全书大纲骨架，不要输出章节列表。
+5. 至少输出 2 个自然段或 3 条有效要点，结束在自然段落或小节边界。`;
+}
+
+export function chapterOutlineBatchPrompt(params: {
+  project: NovelProject;
+  idea: string;
+  outline: string;
+  existingChapters: Chapter[];
+  startChapter: number;
+  batchSize: number;
+  regenerate?: boolean;
+  existingChapter?: Chapter;
+  sourceGuidance?: string;
+}) {
+  const endChapter = params.startChapter + params.batchSize - 1;
+  const nearbyPlans = params.existingChapters
+    .filter((chapter) => chapter.number >= params.startChapter - 3 && chapter.number <= endChapter + 2)
+    .map((chapter) => `第 ${chapter.number} 章《${chapter.title}》：${chapter.outline.slice(0, 80)}`)
+    .join("\n\n");
+  const regenerateBlock = params.regenerate && params.existingChapter
+    ? `\n当前待重写章节旧大纲：\n第 ${params.existingChapter.number} 章《${params.existingChapter.title}》\n${params.existingChapter.outline}\n`
+    : "";
+
+  const expansionNote = params.startChapter > params.existingChapters.filter(c => c.content.trim()).length
+    ? `\n注意：当前章节超出原规划，请延续未解决矛盾继续创作，不要提前收束。\n`
+    : "";
+
+  const outputFormat = `### 第 ${params.startChapter} 章：章节标题
+- 本章目标：
+- 主要冲突：
+- 关键场景：
+- 人物变化：
+- 伏笔推进：
+- 结尾钩子：
+- 目标字数：${params.project.defaultChapterWordCount}`;
+
+  return `请基于已保存的全书大纲，${params.regenerate ? `重写第 ${params.startChapter} 章的大纲` : `生成第 ${params.startChapter} 章到第 ${endChapter} 章的章节大纲`}。直接输出结果，不要输出思考过程。
+
+小说：${params.project.title}（${params.project.genre.join("、") || "未指定"}）
+原计划目标章节数：约 ${params.project.targetChapterCount} 章
+默认单章字数：约 ${params.project.defaultChapterWordCount} 字
+${expansionNote}
+全书大纲摘要/末尾上下文：
+${params.outline}
+
+附近章节计划：
+${nearbyPlans || "暂无，这是第一批章节大纲。"}
+${regenerateBlock}${sourceGuidanceBlock(params.sourceGuidance)}
+
+要求：
+1. ${params.regenerate ? `只重写第 ${params.startChapter} 章，不要生成其他章节。` : `只生成第 ${params.startChapter} 章到第 ${endChapter} 章，不要多写。`}
+2. 严格承接全书大纲和已有章节计划，保持因果连续。
+3. 每章简洁但具体，不写正文。
+4. **章节标题要有事件感**。比如"第一次飞行"比"云端里的噪点"好，"厨房里的争吵"比"延迟的痛感"好。不要用抽象概念做标题。
+5. **必须严格使用以下可解析格式，不可省略或修改：**
+
+${outputFormat}`;
+}
+
+export function coverPrompt(project: NovelProject, idea: string, outline: string) {
+  return `根据以下小说信息，生成一份 AI 封面图片提示词，需要中英双语两个版本。
+
+小说标题：${project.title}
+类型标签：${project.genre.join("、") || "未指定"}
+创意资料：${idea.slice(0, 1000)}
+大纲摘要：${outline.slice(0, 1500)}
+
+请输出两份提示词，用标题分隔：
+
+## English (Midjourney)
+英文提示词，包含：
+- 核心画面主体（主角、场景、关键元素）
+- 氛围和色调
+- 风格关键词（写实/插画/赛博朋克等）
+- --ar 3:4
+- 书名 "${project.title}" 放在图片中下部
+直接输出 prompt，不要解释。
+
+## 中文（豆包）
+中文提示词，以"给小说《${project.title}》设计封面图，比例3：4"开头，然后描述画面主体、氛围、色调、风格。最后加上：小说名称"${project.title}"放在图片中下部，艺术字体，不要太小。
+
+必须输出英文和中文两个版本，缺一不可。`.trim();
+}
+
+export function prologuePrompt(chapterTitle: string, chapterContent: string) {
+  return `以下是一章小说的正文。请根据正文提炼一段约 200 字的序言（引子），放在全书最前面，用于吸引读者。
+
+要求：
+- 提炼第一章最精彩、最有张力的部分，用自己的话重述，不要照抄原文句子。
+- 序言要有悬念感和画面感，能让人想继续看下去。
+- 字数控制在 200 字左右。
+- 直接输出序言内容，不要添加标题和解释。
+
+章节标题：${chapterTitle}
+
+正文：
+${chapterContent.slice(0, 5000)}`.trim();
+}
+
+export function chapterPrompt(params: {
+  project: NovelProject;
+  outline: string;
+  chapters: Chapter[];
+  chapterNumber: number;
+  chapterTitle: string;
+  chapterOutline: string;
+  targetWordCount: number;
+  sourceGuidance?: string;
+}) {
+  const recent = params.chapters
+    .filter((chapter) => chapter.content)
+    .slice(-3)
+    .map((chapter) => `第 ${chapter.number} 章《${chapter.title}》摘要：${chapter.outline}`)
+    .join("\n\n");
+
+  const minWords = Math.round(params.targetWordCount * 0.85);
+  const maxWords = Math.round(params.targetWordCount * 1.15);
+
+  return `请为下面的小说创作一章完整中文正文。
+
+小说标题：${params.project.title}
+类型标签：${params.project.genre.join("、") || "未指定"}
+全书目标字数：约 ${params.project.targetWordCount} 字
+目标章节数：约 ${params.project.targetChapterCount} 章
+
+全书/阶段大纲：
+${params.outline || "暂无大纲，请根据章节目标合理发挥。"}
+
+最近章节参考：
+${recent || "暂无已写章节。"}
+
+当前章节：第 ${params.chapterNumber} 章《${params.chapterTitle}》
+本章目标字数：约 ${params.targetWordCount} 字，允许浮动 15%（建议 ${minWords}-${maxWords} 字）
+当前章节大纲：
+${params.chapterOutline}${sourceGuidanceBlock(params.sourceGuidance)}
+
+写作要求：
+1. 只输出正文，不要输出解释、提纲或总结。
+2. 像真人网文作者那样写。句子长短错落，段落不要匀得像排版。
+3. 开场自然承接上文，不用刻意回顾上一章。
+4. 至少写 2-3 个有画面感的具体场景，推进本章目标。
+5. 本章要有明确冲突或人物选择，但不用每章都制造高潮。
+6. 对话要自然，符合作者的人物设定，不要所有人都一个语气。
+7. 描写选一两个有辨识度的细节就够，不要写成物品清单。
+8. 不要过度使用"突然""就在这时""然而""但"这类转承词。
+9. 如果使用参考指南，必须原创化，不复制参考文本的人物、设定、桥段或句子。
+10. 不要输出任何逻辑推理、数学符号、LaTeX公式或分析性内容。只输出小说正文。`;
+}
