@@ -49,7 +49,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
         existingChapter: existingForRegenerate,
         sourceGuidance: files.sources[0]?.guidance || "",
       }),
-      maxTokens: 4000,
+      maxTokens: 2500,
     });
 
     const parsed = parseChapterOutlines(result.text, batchSize);

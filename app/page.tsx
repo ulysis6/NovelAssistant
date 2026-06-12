@@ -177,6 +177,7 @@ export default function Home() {
   const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [globalSource, setGlobalSource] = useState<StandaloneSource | null>(null);
   const [coverPromptText, setCoverPromptText] = useState<string | null>(null);
+  const [includeTitles, setIncludeTitles] = useState(true);
   const batchPausedRef = useRef(false);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
@@ -195,12 +196,15 @@ export default function Home() {
     const chaptersText = files.chapters
       .filter((chapter) => chapter.content.trim())
       .sort((a, b) => a.number - b.number)
-      .map((chapter) => `# 第 ${chapter.number} 章：${chapter.title}\n\n${chapter.content.trim()}`)
+      .map((chapter) => {
+        const header = includeTitles ? `第 ${chapter.number} 章：${chapter.title}\n\n` : `第 ${chapter.number} 章\n\n`;
+        return `${header}${chapter.content.trim()}`;
+      })
       .join("\n\n");
     const hasPrologue = files?.bookPrologue?.trim();
-    const prologueSection = hasPrologue ? `${hasPrologue}\n\n---\n\n` : "";
+    const prologueSection = hasPrologue ? `${hasPrologue}\n\n` : "";
     return `${prologueSection}${chaptersText}`;
-  }, [files]);
+  }, [files, includeTitles]);
 
   useEffect(() => {
     void refreshProjects();
@@ -366,6 +370,22 @@ export default function Home() {
         setProjectSettingsEdit(false);
       },
       { name: "保存项目设置", initialStage: "正在保存项目篇幅设置...", success: "项目篇幅设置已更新。" }
+    );
+  }
+
+  async function deleteLastChapter() {
+    if (!selectedId || !files || files.chapters.length === 0) return;
+    const last = files.chapters[files.chapters.length - 1];
+    const maxNum = Math.max(...files.chapters.map((c) => c.number));
+    if (last.number !== maxNum) return;
+    if (!window.confirm("确认删除第 " + last.number + " 章《" + last.title + "》？此操作不可恢复。")) return;
+    await runTask(
+      async () => {
+        await requestJson("/api/projects/" + selectedId + "/chapters", { method: "DELETE" });
+        const data = await requestJson<ProjectFiles>("/api/projects/" + selectedId);
+        setFiles(data);
+      },
+      { name: "删除章节", initialStage: "正在删除...", success: "第 " + last.number + " 章已删除。" }
     );
   }
 
@@ -538,37 +558,58 @@ export default function Home() {
     );
   }
 
-  async function generateChapterPlans() {
+  async function generateVideoPrompts() {
     if (!selectedId) return;
-    const targetCount = Math.max(1, Math.min(50, Number(chapterPlanTargetCount) || 1));
     await runTask(
       async (setStage) => {
-        let generatedCount = 0;
-        let latestChapters = files?.chapters || [];
-
-        for (let index = 0; index < targetCount; index += 1) {
-          const nextNumber = getNextChapterNumber(latestChapters);
-          setStage(`AI 正在逐章生成章节大纲：第 ${index + 1} / ${targetCount} 次（目标第 ${nextNumber} 章）...`);
-          const data = await requestJson<ChapterPlanBatchResponse>(`/api/projects/${selectedId}/chapters/plan`, {
-            method: "POST",
-            body: JSON.stringify({ startChapter: nextNumber, batchSize: 1 }),
-          });
-
-          if (data.plannedCount <= 0) {
-            throw new Error(`服务器返回 plannedCount=0，未保存第 ${nextNumber} 章的大纲。可能是模型输出为空，请检查模型设置（num_predict/num_ctx）后重试。`);
-          }
-
-          generatedCount += data.plannedCount;
-          latestChapters = data.chapters;
-          setStage(`已保存 ${generatedCount} / ${targetCount} 章大纲，准备下一章...`);
-          setFiles((current) => (current ? { ...current, chapters: data.chapters } : current));
-          setChapterForm(chapterFormFromNext(data.chapters, files?.project.defaultChapterWordCount || DEFAULT_CHAPTER_WORD_COUNT));
-        }
-
-        return `已逐章生成 ${generatedCount} 个章节大纲。`;
+        setStage("AI 正在根据小说内容生成高燃视频提示词...");
+        const data = await requestJson<{ prompts: string }>("/api/projects/" + selectedId + "/video-prompts", { method: "POST" });
+        setFiles((current) => (current ? { ...current, videoPrompts: data.prompts } : current));
+        return "高燃视频提示词已生成。";
       },
-      { name: "逐章生成章节大纲", initialStage: "正在检查全书大纲...", success: "章节大纲生成完成。" }
+      { name: "生成视频提示词", initialStage: "正在分析章节内容...", success: "视频提示词生成完成。" }
     );
+  }
+
+  async function generateChapterPlans() {
+    if (!selectedId || !files) return;
+    const targetCount = Math.max(1, Number(chapterPlanTargetCount) || 1);
+    if (targetCount > 50 && !window.confirm("本次将逐章生成 " + targetCount + " 章章节大纲，可能需要较长时间，确认继续吗？")) return;
+    batchPausedRef.current = false;
+    setIsBatchRunning(true);
+    setBatchProgress({ current: 0, total: files.project.targetChapterCount });
+
+    let latestChapters = files.chapters;
+    let generatedCount = 0;
+
+    for (let index = 0; index < targetCount; index += 1) {
+      if (batchPausedRef.current) break;
+      const nextNumber = getNextChapterNumber(latestChapters);
+      setBatchProgress({ current: nextNumber, total: files.project.targetChapterCount });
+
+      const data = await requestJson<ChapterPlanBatchResponse>("/api/projects/" + selectedId + "/chapters/plan", {
+        method: "POST",
+        body: JSON.stringify({ startChapter: nextNumber, batchSize: 1 }),
+      });
+
+      if (data.plannedCount <= 0) {
+        setMessage("第 " + nextNumber + " 章大纲生成失败，可能是模型输出为空。请检查模型设置后重试。");
+        break;
+      }
+
+      generatedCount += data.plannedCount;
+      latestChapters = data.chapters;
+      setFiles((current) => (current ? { ...current, chapters: data.chapters } : current));
+      setChapterForm(chapterFormFromNext(data.chapters, files.project.defaultChapterWordCount));
+    }
+
+    setIsBatchRunning(false);
+    setBatchProgress(null);
+    if (batchPausedRef.current) {
+      setMessage("大纲生成已暂停，可点击继续生成。");
+    } else if (generatedCount > 0) {
+      setMessage("已逐章生成 " + generatedCount + " 个章节大纲。");
+    }
   }
 
   async function saveChapterOutline(chapter: Chapter) {
@@ -693,7 +734,11 @@ export default function Home() {
   function togglePause() {
     if (batchPausedRef.current) {
       batchPausedRef.current = false;
-      void startBatchGeneration();
+      if (isBatchRunning && batchProgress !== null) {
+        void generateChapterPlans();
+      } else {
+        void startBatchGeneration();
+      }
     } else {
       batchPausedRef.current = true;
     }
@@ -950,12 +995,12 @@ export default function Home() {
                   <button disabled={busy || draftedCount === 0} onClick={generateContinuationPlan}>生成续写收尾规划</button>
                   <button className="button-secondary" disabled={busy || !files.outline.trim()} onClick={generateCoverPrompt}>生成封面提示词</button>
                   <button className="button-secondary" disabled={busy || draftedCount === 0} onClick={generateBookPrologue}>生成全书序言</button>
+                  <button className="button-secondary" disabled={busy || draftedCount === 0} onClick={generateVideoPrompts}>生成视频提示词</button>
                   <label className="inline-label">
                     本次生成章节数
                     <input
                       type="number"
                       min={1}
-                      max={50}
                       value={chapterPlanTargetCount}
                       onChange={(event) => setChapterPlanTargetCount(Number(event.target.value))}
                     />
@@ -965,6 +1010,10 @@ export default function Home() {
                     {readerOpen ? "关闭全文预览" : "全文预览"}
                   </button>
                   <button className="button-secondary" disabled={!fullArticle || busy} onClick={() => copyText(fullArticle, "全文")}>复制全文</button>
+                  <label className="inline-label">
+                    <input type="checkbox" checked={includeTitles} onChange={(e) => setIncludeTitles(e.target.checked)} />
+                    含章节名称
+                  </label>
                   <button className="button-ghost" onClick={() => {
                     if (files) {
                       setProjectSettingsForm({
@@ -1052,6 +1101,10 @@ export default function Home() {
                     <p className="muted">{draftedCount} 章，约 {totalWritten} 字{files.bookPrologue?.trim() ? "（含序言）" : ""}</p>
                   </div>
                   <button className="button-secondary" disabled={!fullArticle || busy} onClick={() => copyText(fullArticle, "全文")}>复制全文</button>
+                  <label className="inline-label">
+                    <input type="checkbox" checked={includeTitles} onChange={(e) => setIncludeTitles(e.target.checked)} />
+                    含章节名称
+                  </label>
                 </div>
                 {files.bookPrologue?.trim() ? <div className="prologue">{files.bookPrologue}</div> : null}
                 <article className="reader-content">
@@ -1096,6 +1149,9 @@ export default function Home() {
 
                 <section className="card stack">
                   <h2>章节计划与正文</h2>
+                  <div className="chapter-actions" style={{ marginBottom: 8 }}>
+                    <button className="button-secondary" disabled={busy || files.chapters.length === 0} onClick={deleteLastChapter}>删除最后一章</button>
+                  </div>
                   {files.chapters.length === 0 ? <p className="muted">暂无章节。请先生成全书大纲，再点击“生成下一批章节大纲”。</p> : null}
                   {files.chapters.map((chapter) => {
                     const edit = getChapterEdit(chapter);
@@ -1167,6 +1223,30 @@ export default function Home() {
                       </div>
                     ))}
                   </div>
+                </section>
+
+                <section className="card stack">
+                  <h2>故事追踪</h2>
+                  <div className="stats-grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    <div className="stat-card"><strong>{files.state.currentChapter}</strong><span>当前章节</span></div>
+                    <div className="stat-card"><strong>{files.state.importantFacts.length}</strong><span>关键事实</span></div>
+                    <div className="stat-card"><strong>{files.state.unresolvedForeshadowing.length}</strong><span>未回收伏笔</span></div>
+                    <div className="stat-card"><strong>{files.chapters.filter(c => c.content.trim()).length}</strong><span>已生成</span></div>
+                  </div>
+                  <details>
+                    <summary>关键事实（{files.state.importantFacts.length}）</summary>
+                    <div className="stack" style={{ marginTop: 8 }}>
+                      {files.state.importantFacts.map((fact, i) => <p key={i} className="muted" style={{ fontSize: 13 }}>{i + 1}. {fact}</p>)}
+                      {files.state.importantFacts.length === 0 ? <p className="muted" style={{ fontSize: 13 }}>暂无关键事实。</p> : null}
+                    </div>
+                  </details>
+                  <details>
+                    <summary>未回收伏笔（{files.state.unresolvedForeshadowing.length}）</summary>
+                    <div className="stack" style={{ marginTop: 8 }}>
+                      {files.state.unresolvedForeshadowing.map((v, i) => <p key={i} className="muted" style={{ fontSize: 13 }}>{i + 1}. {v}</p>)}
+                      {files.state.unresolvedForeshadowing.length === 0 ? <p className="muted" style={{ fontSize: 13 }}>暂无伏笔。</p> : null}
+                    </div>
+                  </details>
                 </section>
 
                 <section className="card stack">

@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from "fs/promises";
+import { readdir, readFile, rm, writeFile } from "fs/promises";
 import path from "path";
 import { projectsDir } from "@/lib/paths";
 import { countWords, ensureDir, readJson, slugify, writeJson } from "@/lib/fs-json";
@@ -98,8 +98,9 @@ export async function getProject(projectId: string): Promise<ProjectFiles> {
   const chat = await getChat(projectId);
   const coverPrompt = await readCoverPrompt(projectId);
   const bookPrologue = await readBookPrologue(projectId);
+  const videoPrompts = await readVideoPrompts(projectId);
 
-  return { project, idea, outline, chapters, state, sources, chat, coverPrompt, bookPrologue };
+  return { project, idea, outline, chapters, state, sources, chat, coverPrompt, bookPrologue, videoPrompts };
 }
 
 export async function updateProjectSettings(
@@ -146,6 +147,14 @@ export async function saveBookPrologue(projectId: string, prologue: string) {
 
 async function readBookPrologue(projectId: string) {
   return readText(path.join(projectPath(projectId), "prologue.md"));
+}
+
+export async function saveVideoPrompts(projectId: string, prompts: string) {
+  await writeFile(path.join(projectPath(projectId), "video-prompts.md"), prompts, "utf8");
+}
+
+async function readVideoPrompts(projectId: string) {
+  return readText(path.join(projectPath(projectId), "video-prompts.md"));
 }
 
 export async function appendOutline(projectId: string, addition: string) {
@@ -213,6 +222,61 @@ export async function saveChapter(
   await writeJson(filePath, chapter);
   await touchProject(projectId);
   return chapter;
+}
+
+export async function deleteChapter(projectId: string, chapterId: string) {
+  const filePath = path.join(projectPath(projectId), "chapters", chapterId + ".json");
+  try {
+    await rm(filePath, { force: true });
+    await touchProject(projectId);
+  } catch {
+    // file already doesn't exist
+  }
+}
+
+export async function saveChapterSummary(projectId: string, chapter: { number: number; title: string; outline: string; content: string; wordCount: number }) {
+  const summary = [
+    "# 第 " + chapter.number + " 章：" + chapter.title,
+    "字数：" + chapter.wordCount,
+    "",
+    "## 大纲",
+    chapter.outline,
+    "",
+    "## 概要",
+    chapter.content.slice(0, 200),
+    "...",
+    chapter.content.slice(-100),
+  ].join("\n");
+  await writeFile(path.join(projectPath(projectId), "summaries", "chapter-" + String(chapter.number).padStart(3, "0") + ".md"), summary, "utf8");
+}
+
+export async function updateState(projectId: string, chapterNumber: number) {
+  const dir = projectPath(projectId);
+  const state = await readJson<StoryState>(path.join(dir, "state.json"), {
+    currentChapter: 0,
+    importantFacts: [],
+    unresolvedForeshadowing: [],
+  });
+  state.currentChapter = chapterNumber;
+  await writeJson(path.join(dir, "state.json"), state);
+}
+
+export async function saveState(statePath: string, state: StoryState) {
+  await writeJson(statePath, state);
+}
+
+export async function getRecentSummaries(projectId: string, count = 3): Promise<string[]> {
+  const dir = path.join(projectPath(projectId), "summaries");
+  await ensureDir(dir);
+  const entries = await readdir(dir, { withFileTypes: true });
+  const files = entries
+    .filter((e) => e.isFile() && e.name.endsWith(".md"))
+    .sort()
+    .slice(-count);
+  const summaries = await Promise.all(
+    files.map((f) => readText(path.join(dir, f.name)))
+  );
+  return summaries;
 }
 
 export async function listSources(projectId: string): Promise<SourceAnalysis[]> {

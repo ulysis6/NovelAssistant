@@ -22,7 +22,11 @@ export const novelistSystemPrompt = `你是一个有多年经验的网文写手�
 - 对话框不要写成报告，要有口语感和情绪。
 - 不要过度使用”突然”/”就在这时”/”然而”/”但”这类转承词。
 - 不要输出任何逻辑推理、数学符号、LaTeX公式或分析性内容。只输出小说正文。
-- 章节标题不要起得像论文标题——简单直白比煞有介事好。`;
+- 章节标题不要起得像论文标题——简单直白比煞有介事好。
+
+【去AI味·禁用词汇】顿时、突然间、就在这时、然而、随即、转而、微微一愣、不由一愣、皱了皱眉、深吸一口气、叹了口气、暗自想到、若有所思、喃喃自语、只听得、只听到、但见、便见、只见。正文中出现这些词直接移除或替换。
+
+【去AI味·句式规则】不要每段以"他""她""主角名"开头。对话标签用"他说""她道"即可。段落长短交替，不要匀称排版。`;
 
 function sourceGuidanceBlock(sourceGuidance?: string) {
   if (!sourceGuidance?.trim()) {
@@ -52,6 +56,7 @@ ${idea}${sourceGuidanceBlock(sourceGuidance)}
 9. 需要避免的问题`;
 }
 
+
 export function outlinePrompt(project: NovelProject, idea: string, sourceGuidance?: string) {
   return `请为下面的小说生成一份简洁、可执行的“全书大纲骨架”。本步骤只生成全书结构，不要输出“第 N 章”章节列表；章节大纲会在后续步骤单独生成。
 
@@ -71,7 +76,7 @@ ${idea}${sourceGuidanceBlock(sourceGuidance)}
 5. 分卷/阶段结构：每卷/阶段的目标、矛盾和结果
 6. 伏笔与回收：关键伏笔及预计回收阶段
 7. 结局方向：主线如何收束
-8. 章节规划约束：后续生成章节大纲时必须遵守的因果、节奏和设定边界
+8. 章节规划约束（四类）：设定底线/人物边界/节奏纪律/禁止桥段
 
 重要要求：不要输出“第 1 章、第 2 章”这样的章节列表。`;
 }
@@ -370,7 +375,6 @@ ${params.outline}
 
 附近章节计划：
 ${nearbyPlans || "暂无，这是第一批章节大纲。"}
-${regenerateBlock}${sourceGuidanceBlock(params.sourceGuidance)}
 
 要求：
 1. ${params.regenerate ? `只重写第 ${params.startChapter} 章，不要生成其他章节。` : `只生成第 ${params.startChapter} 章到第 ${endChapter} 章，不要多写。`}
@@ -407,6 +411,27 @@ export function coverPrompt(project: NovelProject, idea: string, outline: string
 必须输出英文和中文两个版本，缺一不可。`.trim();
 }
 
+export function videoPromptsPrompt(project: NovelProject, draftChapters: Chapter[], outline: string) {
+  const summaries = draftChapters.slice(-8).map(function(c) {
+    return "第 " + c.number + " 章《" + c.title + "》" + c.outline.slice(0, 200);
+  }).join("\n");
+  var p = "";
+  p += "你是一位顶尖的电影概念设计师和 AI 视频提示工程师。请根据以下小说内容, 设计 5 个电影级高燃短视频片段提示词。\n\n";
+  p += "推荐平台：即梦 Seedance 2.0\n小说：" + project.title + "（" + (project.genre.join("、") || "未指定") + "）\n";
+  p += "创意：" + project.premise.slice(0, 300) + "\n\n全书大纲摘要：\n" + outline.slice(0, 2000) + "\n\n";
+  p += "已有章节内容概要：\n" + (summaries || "暂无") + "\n\n";
+  p += "请输出 5 个视频提示词, 每个严格按以下结构：\n\n## 片段 1\n";
+  p += "运镜:[推/拉/摇/移/航拍/第一人称/穿越/上升俯冲等具体运镜]\n";
+  p += "场景:[具体画面, 写视觉可以直接看到的东西]\n";
+  p += "动态:[慢镜头碎石飞溅/云层流动/光束移动等具体动态]\n";
+  p += "风格:电影级光影, 8K超写实, 虚幻引擎5渲染, 极致细节, 前中后景层次分明\n比例:16:9\n\n";
+  p += "要求:\n- 中文描述\n- 每个片段 100-150 字\n- 覆盖不同类型：史诗大全景/人物特写/动态战斗/意境空镜\n";
+  p += "- 用视觉语言：慢镜头、光束穿透、粒子漂浮、烟雾翻滚、轮廓光\n";
+  p += "- 写画面本身, 不要写角色内心感受\n";
+  p += "- 每个片段最后加上,16:9";
+  return p.trim();
+}
+
 export function prologuePrompt(chapterTitle: string, chapterContent: string) {
   return `以下是一章小说的正文。请根据正文提炼一段约 200 字的序言（引子），放在全书最前面，用于吸引读者。
 
@@ -431,12 +456,15 @@ export function chapterPrompt(params: {
   chapterOutline: string;
   targetWordCount: number;
   sourceGuidance?: string;
+  recentSummaries?: string[];
 }) {
-  const recent = params.chapters
-    .filter((chapter) => chapter.content)
-    .slice(-3)
-    .map((chapter) => `第 ${chapter.number} 章《${chapter.title}》摘要：${chapter.outline}`)
-    .join("\n\n");
+  const recent = params.recentSummaries && params.recentSummaries.length > 0
+    ? params.recentSummaries.slice(-3).join("\n\n")
+    : params.chapters
+        .filter((chapter) => chapter.content)
+        .slice(-3)
+        .map((chapter) => `第 ${chapter.number} 章《${chapter.title}》摘要：${chapter.outline}`)
+        .join("\n\n");
 
   const minWords = Math.round(params.targetWordCount * 0.85);
   const maxWords = Math.round(params.targetWordCount * 1.15);
@@ -457,7 +485,6 @@ ${recent || "暂无已写章节。"}
 当前章节：第 ${params.chapterNumber} 章《${params.chapterTitle}》
 本章目标字数：约 ${params.targetWordCount} 字，允许浮动 15%（建议 ${minWords}-${maxWords} 字）
 当前章节大纲：
-${params.chapterOutline}${sourceGuidanceBlock(params.sourceGuidance)}
 
 写作要求：
 1. 只输出正文，不要输出解释、提纲或总结。
@@ -467,7 +494,17 @@ ${params.chapterOutline}${sourceGuidanceBlock(params.sourceGuidance)}
 5. 本章要有明确冲突或人物选择，但不用每章都制造高潮。
 6. 对话要自然，符合作者的人物设定，不要所有人都一个语气。
 7. 描写选一两个有辨识度的细节就够，不要写成物品清单。
-8. 不要过度使用"突然""就在这时""然而""但"这类转承词。
-9. 如果使用参考指南，必须原创化，不复制参考文本的人物、设定、桥段或句子。
-10. 不要输出任何逻辑推理、数学符号、LaTeX公式或分析性内容。只输出小说正文。`;
+8. 如果使用参考指南，必须原创化，不复制参考文本的人物、设定、桥段或句子。
+9. 不要输出任何逻辑推理、数学符号、LaTeX公式或分析性内容。只输出小说正文。
+
+【去AI味·禁用词汇】
+- 转承词：顿时、突然间、就在这时、然而、但（非转折不用）、不过、随即、继而、旋即
+- 描述词：微微一愣、不由一愣、微微一怔、皱了皱眉、深吸一口气、叹了口气、暗自想到、若有所思、喃喃自语
+- 万能词：某种、某种程度、某种意义上、似乎、仿佛、好像（不是比喻就别用）
+- 换行敏感词：只听得、只听到、只听、但见、便见、就见、只见（AI最爱用，读者最反感）
+
+【去AI味·句式要求】
+- 不要每段从"他""她""主角名"开头，变换主语。
+- 对话标签用"他说""她道"即可，不需要"他冷冷地说""她意味深长地道"
+- 段落不要匀称，写一个长段接一个短段，制造节奏感`;
 }

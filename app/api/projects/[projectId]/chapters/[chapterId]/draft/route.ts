@@ -2,7 +2,7 @@ import { fail, ok } from "@/lib/api";
 import { generateText } from "@/lib/ai/generate";
 import { chapterPrompt, novelistSystemPrompt } from "@/lib/ai/prompts";
 import { countWords } from "@/lib/fs-json";
-import { getProject, saveChapter } from "@/lib/novel/store";
+import { getProject, getRecentSummaries, saveChapter, saveChapterSummary, updateState } from "@/lib/novel/store";
 import type { ChapterCompletionStatus } from "@/types/novel";
 import type { FinishReason } from "@/types/model";
 
@@ -17,6 +17,8 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     const chapterOutline = body.outline?.trim() || existing?.outline || "请根据全书大纲推进主线，并在结尾制造追读钩子。";
     const targetWordCount = normalizeTargetWordCount(body.targetWordCount || existing?.targetWordCount || files.project.defaultChapterWordCount);
 
+    const recentSummaries = await getRecentSummaries(projectId, 3);
+
     const result = await generateText({
       system: novelistSystemPrompt,
       prompt: chapterPrompt({
@@ -28,6 +30,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
         chapterOutline,
         targetWordCount,
         sourceGuidance: files.sources[0]?.guidance || "",
+        recentSummaries,
       }),
     });
 
@@ -44,6 +47,11 @@ export async function POST(request: Request, context: { params: Promise<{ projec
       completionStatus: completion.status,
       completionNotes: completion.notes,
     });
+
+    if (chapter.content.trim()) {
+      try { await saveChapterSummary(projectId, chapter); } catch {}
+      try { await updateState(projectId, chapter.number); } catch {}
+    }
 
     return ok({ chapter, generation: { finishReason: result.finishReason, rawFinishReason: result.rawFinishReason } });
   } catch (error) {

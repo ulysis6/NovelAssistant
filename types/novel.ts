@@ -70,4 +70,5 @@ export type ProjectFiles = {
   chat: ChatMessage[];
   coverPrompt: string;
   bookPrologue: string;
+  videoPrompts: string;
 };
