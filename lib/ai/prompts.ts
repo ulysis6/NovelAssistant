@@ -355,13 +355,13 @@ export function chapterOutlineBatchPrompt(params: {
     ? `\n注意：当前章节超出原规划，请延续未解决矛盾继续创作，不要提前收束。\n`
     : "";
 
-  const outputFormat = `### 第 ${params.startChapter} 章：章节标题
-- 本章目标：
-- 主要冲突：
-- 关键场景：
-- 人物变化：
-- 伏笔推进：
-- 结尾钩子：
+  const outputFormat = `### 第 ${params.startChapter} 章：有事件感的章节标题
+- 核心事件：谁、在哪里、做什么、导致什么结果（写具体，不要写抽象目标）
+- 出场人物：本章出现的角色
+- 关键场景：一个具体的场景描写方向
+- 情节推进：主线/感情线/伏笔分别推进了什么
+- 人物变化：角色在本章有什么认知或关系变化
+- 结尾钩子：本章结束时的悬念或期待
 - 目标字数：${params.project.defaultChapterWordCount}`;
 
   return `请基于已保存的全书大纲，${params.regenerate ? `重写第 ${params.startChapter} 章的大纲` : `生成第 ${params.startChapter} 章到第 ${endChapter} 章的章节大纲`}。直接输出结果，不要输出思考过程。

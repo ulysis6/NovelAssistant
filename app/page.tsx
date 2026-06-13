@@ -179,6 +179,7 @@ export default function Home() {
   const [coverPromptText, setCoverPromptText] = useState<string | null>(null);
   const [includeTitles, setIncludeTitles] = useState(true);
   const batchPausedRef = useRef(false);
+  const batchModeRef = useRef<"outline" | "content" | null>(null);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
 
@@ -576,6 +577,7 @@ export default function Home() {
     const targetCount = Math.max(1, Number(chapterPlanTargetCount) || 1);
     if (targetCount > 50 && !window.confirm("本次将逐章生成 " + targetCount + " 章章节大纲，可能需要较长时间，确认继续吗？")) return;
     batchPausedRef.current = false;
+    batchModeRef.current = "outline";
     setIsBatchRunning(true);
     setBatchProgress({ current: 0, total: files.project.targetChapterCount });
 
@@ -683,6 +685,7 @@ export default function Home() {
   async function startBatchGeneration() {
     if (!selectedId || !files) return;
     batchPausedRef.current = false;
+    batchModeRef.current = "content";
     setIsBatchRunning(true);
 
     const plannedChapters = files.chapters
@@ -874,6 +877,18 @@ export default function Home() {
           </div>
         ) : null}
         {message ? <div className={`card ${message.includes("失败") || message.includes("错误") ? "error" : ""}`}>{message}</div> : null}
+
+        {isBatchRunning && batchProgress ? (
+          <div className="card progress-panel stack">
+            <strong>{batchModeRef.current === "outline" ? "生成章节大纲" : "生成正文"}</strong>
+            <p>正在生成第 {batchProgress.current} / {batchProgress.total} 章{batchModeRef.current === "outline" ? "大纲" : "正文"}...</p>
+            <div className="chapter-actions">
+              <button onClick={togglePause}>
+                {batchPausedRef.current ? "继续生成" : "暂停"}
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <details className="card stack">
           <summary><strong>模型设置</strong></summary>
