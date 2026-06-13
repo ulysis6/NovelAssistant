@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Chapter, ChapterCompletionStatus, NovelProject, ProjectFiles, SourceAnalysis, SourceKind } from "@/types/novel";
-import type { ModelSettings } from "@/types/model";
+import type { ModelSettings, ProviderType } from "@/types/model";
 
 type ApiError = { error: string };
 type SourceMode = "text" | "url" | "file";
@@ -20,6 +20,20 @@ type TaskProgress = {
   stage: string;
   startedAt: number;
   elapsedSeconds: number;
+};
+
+type ProviderPreset = {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  temperature: number;
+  maxTokens: number;
+  numCtx: number;
+};
+
+type ProviderSettingsStore = {
+  activeProvider: ProviderType;
+  presets: Record<ProviderType, ProviderPreset>;
 };
 
 type OutlineResponse = {
@@ -141,7 +155,106 @@ export default function Home() {
   const [projects, setProjects] = useState<NovelProject[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [files, setFiles] = useState<ProjectFiles | null>(null);
-  const [settings, setSettings] = useState<ModelSettings | null>(null);
+  const [allProviders, setAllProviders] = useState<ProviderSettingsStore | null>(null);
+
+  // Derive current settings from the active provider's preset
+  const settings = useMemo(() => {
+    if (!allProviders) return null;
+    return { providerType: allProviders.activeProvider, ...allProviders.presets[allProviders.activeProvider] } as ModelSettings;
+  }, [allProviders]);
+
+  function updateSetting<K extends keyof ModelSettings>(key: K, value: ModelSettings[K]) {
+    if (!allProviders) return;
+    setAllProviders(prev => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        presets: { ...prev.presets, [prev.activeProvider]: { ...prev.presets[prev.activeProvider], [key]: value } },
+      };
+    });
+  }
+
+  function switchProvider(newProvider: ProviderType) {
+    if (!allProviders) return;
+    setAllProviders(prev => ({ ...prev!, activeProvider: newProvider }));
+  }
+
+  const [models, setModels] = useState<string[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [balanceInfo, setBalanceInfo] = useState<string | null>(null);
+  const [balanceLoading, setBalanceLoading] = useState(false);
+  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [testLoading, setTestLoading] = useState(false);
+
+  // Fetch model list when switching to a provider that supports listing
+  useEffect(() => {
+    if (!allProviders) return;
+    if (allProviders.activeProvider === "ollama" || allProviders.activeProvider === "deepseek" || allProviders.activeProvider === "xiaomi") {
+      void fetchModels();
+    } else {
+      setModels([]);
+    }
+    // reset display states on provider switch
+    setBalanceInfo(null);
+    setTestResult(null);
+  }, [allProviders?.activeProvider]);
+
+  async function fetchModels() {
+    if (!allProviders) return;
+    setModelsLoading(true);
+    try {
+      const preset = allProviders.presets[allProviders.activeProvider];
+      const data = await requestJson<{ models: string[] }>("/api/settings/models", {
+        method: "POST",
+        body: JSON.stringify({
+          provider: allProviders.activeProvider,
+          apiKey: preset.apiKey,
+          baseUrl: preset.baseUrl,
+        }),
+      });
+      setModels(data.models || []);
+    } catch {
+      setModels([]);
+    } finally {
+      setModelsLoading(false);
+    }
+  }
+
+  async function fetchBalance() {
+    setBalanceLoading(true);
+    setBalanceInfo(null);
+    try {
+      const data = await requestJson<{ balance_infos?: Array<{ total_balance: string; currency?: string }>; is_available?: boolean }>("/api/settings/balance");
+      if (data.balance_infos && data.balance_infos.length > 0) {
+        const info = data.balance_infos.map((b) => `${b.total_balance} ${b.currency || "CNY"}`).join(" / ");
+        setBalanceInfo(`余额：${info}${data.is_available === false ? "（不可用）" : ""}`);
+      } else {
+        setBalanceInfo("账户正常（余额信息不可用）");
+      }
+    } catch (error) {
+      setBalanceInfo(error instanceof Error ? error.message : "查询失败");
+    } finally {
+      setBalanceLoading(false);
+    }
+  }
+
+  async function testConnection() {
+    if (!settings) return;
+    setTestLoading(true);
+    setTestResult(null);
+    try {
+      const data = await requestJson<{ success: boolean; message: string }>("/api/settings/test", {
+        method: "POST",
+        body: JSON.stringify({ settings }),
+      });
+      setTestResult({ success: true, message: data.message });
+    } catch (error) {
+      setTestResult({ success: false, message: error instanceof Error ? error.message : "测试失败" });
+    } finally {
+      setTestLoading(false);
+    }
+  }
+
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [taskProgress, setTaskProgress] = useState<TaskProgress | null>(null);
@@ -234,8 +347,8 @@ export default function Home() {
   }
 
   async function loadSettings() {
-    const data = await requestJson<ModelSettings>("/api/settings");
-    setSettings(data);
+    const data = await requestJson<ProviderSettingsStore>("/api/settings");
+    setAllProviders(data);
   }
 
   async function runTask(
@@ -334,12 +447,12 @@ export default function Home() {
   }
 
   async function saveSettings() {
-    if (!settings) return;
+    if (!allProviders) return;
     await runTask(
       async () => {
-        await requestJson<ModelSettings>("/api/settings", {
+        await requestJson<ProviderSettingsStore>("/api/settings", {
           method: "POST",
-          body: JSON.stringify(settings),
+          body: JSON.stringify(allProviders),
         });
       },
       { name: "保存模型设置", initialStage: "正在保存模型配置...", success: "模型设置已保存。" }
@@ -892,50 +1005,100 @@ export default function Home() {
 
         <details className="card stack">
           <summary><strong>模型设置</strong></summary>
-          {settings ? (
+          {settings && allProviders ? (
             <div className="grid grid-3">
               <label className="label">
                 Provider
                 <select
-                  value={settings.providerType}
-                  onChange={(event) => setSettings({ ...settings, providerType: event.target.value as ModelSettings["providerType"] })}
+                  value={allProviders.activeProvider}
+                  onChange={(event) => switchProvider(event.target.value as ProviderType)}
                 >
                   <option value="ollama">Ollama 本地模型</option>
-                  <option value="openai-compatible">OpenAI-compatible</option>
+                  <option value="deepseek">DeepSeek API</option>
+                  <option value="xiaomi">小米 MiMo API</option>
                 </select>
               </label>
               <label className="label">
                 Base URL
-                <input value={settings.baseUrl} onChange={(event) => setSettings({ ...settings, baseUrl: event.target.value })} />
+                <input value={settings.baseUrl} onChange={(event) => updateSetting("baseUrl", event.target.value)} />
               </label>
               <label className="label">
                 Model
-                <input value={settings.model} onChange={(event) => setSettings({ ...settings, model: event.target.value })} />
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  {models.length > 0 ? (
+                    <select
+                      value={settings.model}
+                      onChange={(event) => updateSetting("model", event.target.value)}
+                      style={{ flex: 1 }}
+                    >
+                      {models.map((m) => <option key={m} value={m}>{m}</option>)}
+                    </select>
+                  ) : (
+                    <input
+                      value={settings.model}
+                      onChange={(event) => updateSetting("model", event.target.value)}
+                      style={{ flex: 1 }}
+                    />
+                  )}
+                  <button className="button-ghost" style={{ padding: "6px 10px", fontSize: 12 }} disabled={modelsLoading} onClick={fetchModels}>
+                    {modelsLoading ? "加载中..." : "获取列表"}
+                  </button>
+                </div>
               </label>
               <label className="label">
-                API Key（Ollama 可留空）
-                <input type="password" value={settings.apiKey} onChange={(event) => setSettings({ ...settings, apiKey: event.target.value })} />
+                API Key{allProviders.activeProvider === "ollama" ? "（Ollama 可留空）" : "（必填）"}
+                <input type="password" value={settings.apiKey} onChange={(event) => updateSetting("apiKey", event.target.value)} />
               </label>
               <label className="label">
                 Temperature
-                <input type="number" step="0.1" value={settings.temperature} onChange={(event) => setSettings({ ...settings, temperature: Number(event.target.value) })} />
+                <input type="number" step="0.1" value={settings.temperature} onChange={(event) => updateSetting("temperature", Number(event.target.value))} />
               </label>
               <label className="label">
                 Max Tokens / num_predict
-                <input type="number" value={settings.maxTokens} onChange={(event) => setSettings({ ...settings, maxTokens: Number(event.target.value) })} />
+                <input type="number" value={settings.maxTokens} onChange={(event) => updateSetting("maxTokens", Number(event.target.value))} />
               </label>
               <label className="label">
                 Context Tokens / num_ctx
-                <input type="number" value={settings.numCtx} onChange={(event) => setSettings({ ...settings, numCtx: Number(event.target.value) })} />
+                <input type="number" value={settings.numCtx} onChange={(event) => updateSetting("numCtx", Number(event.target.value))} />
               </label>
               <div className="chapter-actions">
                 <span className="muted" style={{ fontSize: 13 }}>快速预设：</span>
-                <button className="button-ghost" onClick={() => setSettings({ ...settings, providerType: "ollama", baseUrl: "http://localhost:11434", model: "qwen2.5:7b" })}>Ollama</button>
-                <button className="button-ghost" onClick={() => setSettings({ ...settings, providerType: "openai-compatible", baseUrl: "http://localhost:1234/v1", model: "local-model" })}>LM Studio</button>
-                <button className="button-ghost" onClick={() => setSettings({ ...settings, providerType: "openai-compatible", baseUrl: "http://localhost:8080/v1", model: "local-model" })}>llama.cpp</button>
+                <button className="button-ghost" onClick={() => {
+                  updateSetting("baseUrl", "http://localhost:11434");
+                  updateSetting("model", "qwen2.5:7b");
+                  switchProvider("ollama");
+                }}>Ollama</button>
+                <button className="button-ghost" onClick={() => {
+                  updateSetting("baseUrl", "https://api.deepseek.com");
+                  updateSetting("model", "deepseek-v4-flash");
+                  switchProvider("deepseek");
+                }}>DeepSeek</button>
+                <button className="button-ghost" onClick={() => {
+                  updateSetting("baseUrl", "https://api.xiaomimimo.com/v1");
+                  updateSetting("model", "mimo-v2.5-pro");
+                  switchProvider("xiaomi");
+                }}>小米 MiMo</button>
               </div>
-              <p className="muted">num_predict 控制最大输出长度；num_ctx 控制上下文窗口。全书大纲半截时，优先尝试提高 num_ctx，并可点击"继续补全大纲"。</p>
-              <button disabled={busy} onClick={saveSettings}>保存模型设置</button>
+              <p className="muted">切换 Provider 时各配置独立保存，不会覆盖。DeepSeek / 小米均使用 OpenAI 兼容接口。</p>
+              <div className="chapter-actions">
+                <button disabled={busy} onClick={saveSettings}>保存模型设置</button>
+                <button className="button-secondary" disabled={busy || testLoading} onClick={testConnection}>
+                  {testLoading ? "测试中..." : "测试连接"}
+                </button>
+                {allProviders.activeProvider === "deepseek" ? (
+                  <button className="button-secondary" disabled={busy || balanceLoading} onClick={fetchBalance}>
+                    {balanceLoading ? "查询中..." : "查询余额"}
+                  </button>
+                ) : null}
+              </div>
+              {testResult ? (
+                <p className={testResult.success ? "muted" : "error"} style={{ fontSize: 13 }}>
+                  {testResult.success ? "✓ " : "✗ "}{testResult.message}
+                </p>
+              ) : null}
+              {balanceInfo ? (
+                <p className="muted" style={{ fontSize: 13 }}>{balanceInfo}</p>
+              ) : null}
             </div>
           ) : null}
         </details>
@@ -1180,22 +1343,7 @@ export default function Home() {
                           <span>字数：{chapter.wordCount} / {chapter.targetWordCount}</span>
                           {chapter.completionNotes ? <span>{chapter.completionNotes}</span> : null}
                         </div>
-                        <div className="grid grid-2">
-                          <label className="label">
-                            章节标题
-                            <input value={edit.title} onChange={(event) => updateChapterEdit(chapter.id, { ...edit, title: event.target.value })} />
-                          </label>
-                          <label className="label">
-                            目标字数
-                            <input type="number" value={edit.targetWordCount} onChange={(event) => updateChapterEdit(chapter.id, { ...edit, targetWordCount: Number(event.target.value) })} />
-                          </label>
-                        </div>
-                        <label className="label">
-                          章节大纲
-                          <textarea value={edit.outline} onChange={(event) => updateChapterEdit(chapter.id, { ...edit, outline: event.target.value })} />
-                        </label>
-                                                {chapter.content.trim() ? <pre>{chapter.content}</pre> : <pre>{stripHeading(chapter.outline)}</pre>}
-                        <div className="chapter-actions">
+                        <div className="chapter-actions" style={{ marginBottom: 8 }}>
                           <button className="button-secondary" disabled={busy} onClick={() => saveChapterOutline(chapter)}>保存大纲</button>
                           <button className="button-secondary" disabled={busy} onClick={() => regenerateChapterOutline(chapter, false)}>重新生成大纲（保留正文）</button>
                           {chapter.content.trim() ? (
@@ -1214,6 +1362,21 @@ export default function Home() {
                             复制本章正文
                           </button>
                         </div>
+                        <div className="grid grid-2">
+                          <label className="label">
+                            章节标题
+                            <input value={edit.title} onChange={(event) => updateChapterEdit(chapter.id, { ...edit, title: event.target.value })} />
+                          </label>
+                          <label className="label">
+                            目标字数
+                            <input type="number" value={edit.targetWordCount} onChange={(event) => updateChapterEdit(chapter.id, { ...edit, targetWordCount: Number(event.target.value) })} />
+                          </label>
+                        </div>
+                        <label className="label">
+                          章节大纲
+                          <textarea value={edit.outline} onChange={(event) => updateChapterEdit(chapter.id, { ...edit, outline: event.target.value })} />
+                        </label>
+                        {chapter.content.trim() ? <pre>{chapter.content}</pre> : <pre>{stripHeading(chapter.outline)}</pre>}
                       </details>
                     );
                   })}

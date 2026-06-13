@@ -1,3 +1,4 @@
+import { stripThinkingTraces } from "@/lib/ai/filter";
 import type { FinishReason, GenerateRequest, GenerateResult, ModelSettings } from "@/types/model";
 
 export async function generateWithOpenAICompatible(
@@ -40,7 +41,8 @@ export async function generateWithOpenAICompatible(
   }
 
   const rawFinishReason = typeof choice?.finish_reason === "string" ? choice.finish_reason : undefined;
-  return { text, rawFinishReason, finishReason: mapOpenAIFinishReason(rawFinishReason) };
+  const cleaned = stripThinkingTraces(text);
+  return { text: cleaned, rawFinishReason, finishReason: mapOpenAIFinishReason(rawFinishReason) };
 }
 
 function mapOpenAIFinishReason(reason?: string): FinishReason {

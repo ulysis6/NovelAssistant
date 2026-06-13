@@ -331,6 +331,65 @@ ${params.outlineTail}
 5. 至少输出 2 个自然段或 3 条有效要点，结束在自然段落或小节边界。`;
 }
 
+/**
+ * Build a scene diversity inventory from existing chapter outlines.
+ * Extracts 关键场景 (key scene) and 出场人物 (characters) fields,
+ * counts usage frequency, and warns about repeated scenes.
+ */
+function buildSceneInventory(existingChapters: Chapter[]): string {
+  const entries: { number: number; title: string; scene: string; characters: string }[] = [];
+
+  const scenePat = /关键场景[：:]\s*(.+)/;
+  const charPat = /出场人物[：:]\s*(.+)/;
+  const eventPat = /核心事件[：:]\s*(.+)/;
+
+  for (const c of existingChapters) {
+    if (!c.outline.trim()) continue;
+    const sceneMatch = c.outline.match(scenePat);
+    const charMatch = c.outline.match(charPat);
+    const eventMatch = c.outline.match(eventPat);
+    const scene = sceneMatch ? sceneMatch[1].trim().slice(0, 40) : "";
+    const chars = charMatch ? charMatch[1].trim().slice(0, 50) : "";
+    if (scene || chars || eventMatch) {
+      entries.push({ number: c.number, title: c.title, scene, characters: chars });
+    }
+  }
+
+  if (entries.length === 0) return "";
+
+  const lines: string[] = entries.map(e => {
+    const scenePart = e.scene || "（未明确指定场景）";
+    const charPart = e.characters || "（未指定人物）";
+    return `第${e.number}章《${e.title}》→ 场景：${scenePart}，人物：${charPart}`;
+  });
+
+  // Count scene frequency (use first 12 chars of scene as key for grouping)
+  const sceneCounts = new Map<string, { count: number; examples: string[] }>();
+  for (const e of entries) {
+    if (!e.scene) continue;
+    const key = e.scene.slice(0, 12);
+    if (!sceneCounts.has(key)) sceneCounts.set(key, { count: 0, examples: [] });
+    const entry = sceneCounts.get(key)!;
+    entry.count += 1;
+    if (entry.examples.length < 2) entry.examples.push(`第${e.number}章`);
+  }
+
+  const warnings: string[] = [];
+  for (const [scene, info] of sceneCounts) {
+    if (info.count >= 2) {
+      warnings.push(`"${scene}…"已使用${info.count}次（${info.examples.join("、")}）`);
+    }
+  }
+
+  let result = "【已使用章节场景分布】\n" + lines.join("\n");
+  if (warnings.length > 0) {
+    result += "\n\n⚠️ 重复场景警告：" + warnings.join("；") + "。接下来的章节必须使用完全不同的场景和地点。\n";
+  }
+  result += "\n\n【场景多样性纪律】\n- 每章必须使用与已用章节**不同的场景/地点**\n- 同一地点至少间隔 4 章才能再次使用\n- 每 3 章必须引入至少 1 个**全新的场景或地点**\n- 交替使用：室内/室外、日景/夜景、单人/多人、对话/动作、紧张/舒缓";
+
+  return result;
+}
+
 export function chapterOutlineBatchPrompt(params: {
   project: NovelProject;
   idea: string;
@@ -343,10 +402,9 @@ export function chapterOutlineBatchPrompt(params: {
   sourceGuidance?: string;
 }) {
   const endChapter = params.startChapter + params.batchSize - 1;
-  const nearbyPlans = params.existingChapters
-    .filter((chapter) => chapter.number >= params.startChapter - 3 && chapter.number <= endChapter + 2)
-    .map((chapter) => `第 ${chapter.number} 章《${chapter.title}》：${chapter.outline.slice(0, 80)}`)
-    .join("\n\n");
+  const sceneInventory = buildSceneInventory(
+    params.existingChapters.filter(c => c.number < params.startChapter)
+  );
   const regenerateBlock = params.regenerate && params.existingChapter
     ? `\n当前待重写章节旧大纲：\n第 ${params.existingChapter.number} 章《${params.existingChapter.title}》\n${params.existingChapter.outline}\n`
     : "";
@@ -358,7 +416,7 @@ export function chapterOutlineBatchPrompt(params: {
   const outputFormat = `### 第 ${params.startChapter} 章：有事件感的章节标题
 - 核心事件：谁、在哪里、做什么、导致什么结果（写具体，不要写抽象目标）
 - 出场人物：本章出现的角色
-- 关键场景：一个具体的场景描写方向
+- 关键场景：**具体地点/场景类型**，如"天台/双人对话""操场/群体冲突""教室/单人独白"
 - 情节推进：主线/感情线/伏笔分别推进了什么
 - 人物变化：角色在本章有什么认知或关系变化
 - 结尾钩子：本章结束时的悬念或期待
@@ -373,15 +431,16 @@ ${expansionNote}
 全书大纲摘要/末尾上下文：
 ${params.outline}
 
-附近章节计划：
-${nearbyPlans || "暂无，这是第一批章节大纲。"}
+${sceneInventory}
 
 要求：
 1. ${params.regenerate ? `只重写第 ${params.startChapter} 章，不要生成其他章节。` : `只生成第 ${params.startChapter} 章到第 ${endChapter} 章，不要多写。`}
 2. 严格承接全书大纲和已有章节计划，保持因果连续。
-3. 每章简洁但具体，不写正文。
-4. **章节标题要有事件感**。比如"第一次飞行"比"云端里的噪点"好，"厨房里的争吵"比"延迟的痛感"好。不要用抽象概念做标题。
-5. **必须严格使用以下可解析格式，不可省略或修改：**
+3. **在输出最终章节大纲前，先做内部规划**：为每章分配一个独特的场景方向，确保这 ${params.batchSize} 章之间的场景也不重复，然后按分配结果逐章输出。
+4. **推动剧情**。每章至少推进一个具体事件，不要连续多章只写同一对角色的同一类互动。
+5. 每章简洁但具体，不写正文。
+6. **章节标题要有事件感**，不要用"XX之XX"格式。用具体事件做标题。
+7. **必须严格使用以下可解析格式：**
 
 ${outputFormat}`;
 }
@@ -466,6 +525,9 @@ export function chapterPrompt(params: {
         .map((chapter) => `第 ${chapter.number} 章《${chapter.title}》摘要：${chapter.outline}`)
         .join("\n\n");
 
+  const prevChapter = params.chapters.filter((c) => c.content).slice(-1)[0];
+  const prevEnding = prevChapter ? prevChapter.content.trim().slice(-200) : "";
+
   const minWords = Math.round(params.targetWordCount * 0.85);
   const maxWords = Math.round(params.targetWordCount * 1.15);
 
@@ -482,6 +544,8 @@ ${params.outline || "暂无大纲，请根据章节目标合理发挥。"}
 最近章节参考：
 ${recent || "暂无已写章节。"}
 
+上章结尾（参考位置，不要复制原文）：${prevEnding || "无"}
+
 当前章节：第 ${params.chapterNumber} 章《${params.chapterTitle}》
 本章目标字数：约 ${params.targetWordCount} 字，允许浮动 15%（建议 ${minWords}-${maxWords} 字）
 当前章节大纲：
@@ -489,15 +553,14 @@ ${recent || "暂无已写章节。"}
 写作要求：
 1. 只输出正文，不要输出解释、提纲或总结。
 2. 像真人网文作者那样写。句子长短错落，段落不要匀得像排版。
-3. 开场自然承接上文，不用刻意回顾上一章。
-4. 至少写 2-3 个有画面感的具体场景，推进本章目标。
-5. 本章要有明确冲突或人物选择，但不用每章都制造高潮。
+3. 必须从"上章结尾"处直接继续，保持时间地点人物状态的连续性，不要跳场景或重新开场。
+10. **不得复制"上章结尾"原文**。上章结尾仅用于参考故事进展，必须用自己的话重新描述和续写，不得照搬任何原文句子。
+4. 围绕本章大纲写1-2个场景，不要贪多。
+5. 本章要有明确冲突或人物选择。
 6. 对话要自然，符合作者的人物设定，不要所有人都一个语气。
 7. 描写选一两个有辨识度的细节就够，不要写成物品清单。
-8. 如果使用参考指南，必须原创化，不复制参考文本的人物、设定、桥段或句子。
+8. 如果使用参考指南，必须原创化。
 9. 不要输出任何逻辑推理、数学符号、LaTeX公式或分析性内容。只输出小说正文。
-
-【去AI味·禁用词汇】
 - 转承词：顿时、突然间、就在这时、然而、但（非转折不用）、不过、随即、继而、旋即
 - 描述词：微微一愣、不由一愣、微微一怔、皱了皱眉、深吸一口气、叹了口气、暗自想到、若有所思、喃喃自语
 - 万能词：某种、某种程度、某种意义上、似乎、仿佛、好像（不是比喻就别用）

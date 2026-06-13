@@ -1,4 +1,4 @@
-export type ProviderType = "openai-compatible" | "ollama";
+export type ProviderType = "ollama" | "deepseek" | "xiaomi";
 export type FinishReason = "stop" | "length" | "unknown";
 
 export type ModelSettings = {

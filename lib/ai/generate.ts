@@ -10,5 +10,6 @@ export async function generateText(request: GenerateRequest) {
     return generateWithOllama(settings, request);
   }
 
+  // "openai-compatible" and "deepseek" both use the OpenAI-compatible API
   return generateWithOpenAICompatible(settings, request);
 }

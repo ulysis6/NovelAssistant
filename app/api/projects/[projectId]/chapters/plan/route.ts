@@ -8,7 +8,7 @@ const planSystemPrompt = `你是一个专业小说创作助手。直接输出结
 
 const DEFAULT_BATCH_SIZE = 1;
 const MAX_BATCH_SIZE = 8;
-const OUTLINE_CONTEXT_LIMIT = 800;
+const OUTLINE_CONTEXT_LIMIT = 2000;
 
 export async function POST(request: Request, context: { params: Promise<{ projectId: string }> }) {
   try {
