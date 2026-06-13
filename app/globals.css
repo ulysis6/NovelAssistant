@@ -480,6 +480,11 @@ details summary {
   box-shadow: var(--shadow-sm);
 }
 
+.chapter-list {
+  max-height: 800px;
+  overflow-y: auto;
+}
+
 .chapter-meta {
   display: flex;
   flex-wrap: wrap;

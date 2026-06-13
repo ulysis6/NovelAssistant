@@ -1162,7 +1162,7 @@ export default function Home() {
                   </section>
                 ) : null}
 
-                <section className="card stack">
+                <section className="card stack chapter-list">
                   <h2>章节计划与正文</h2>
                   <div className="chapter-actions" style={{ marginBottom: 8 }}>
                     <button className="button-secondary" disabled={busy || files.chapters.length === 0} onClick={deleteLastChapter}>删除最后一章</button>
