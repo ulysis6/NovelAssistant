@@ -1271,6 +1271,19 @@ export default function Home() {
               </section>
             ) : null}
 
+            {files.videoPrompts?.trim() ? (
+              <section className="card stack">
+                <div className="toolbar">
+                  <div>
+                    <h2>高燃视频提示词</h2>
+                    <p className="muted">即梦 Seedance 2.0 格式，16:9，5 个片段</p>
+                  </div>
+                  <button className="button-secondary" onClick={() => copyText(files.videoPrompts!, "视频提示词")}>复制全文</button>
+                </div>
+                <pre>{files.videoPrompts}</pre>
+              </section>
+            ) : null}
+
             {readerOpen ? (
               <section className="card reader-panel stack">
                 <div className="toolbar">
