@@ -275,6 +275,7 @@ export default function Home() {
     targetWordCount: DEFAULT_CHAPTER_WORD_COUNT,
   });
   const [chapterEdits, setChapterEdits] = useState<Record<string, ChapterForm>>({});
+  const [refineDirs, setRefineDirs] = useState<Record<string, string>>({});
   const [chatInput, setChatInput] = useState("");
   const [globalIdeaInput, setGlobalIdeaInput] = useState("");
   const [chapterPlanTargetCount, setChapterPlanTargetCount] = useState(5);
@@ -294,7 +295,7 @@ export default function Home() {
   const batchPausedRef = useRef(false);
   const batchModeRef = useRef<"outline" | "content" | null>(null);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
-  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
+  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number; runCurrent?: number; runTotal?: number } | null>(null);
 
   const selectedProject = useMemo(
     () => projects.find((project) => project.id === selectedId) || null,
@@ -692,7 +693,7 @@ export default function Home() {
     batchPausedRef.current = false;
     batchModeRef.current = "outline";
     setIsBatchRunning(true);
-    setBatchProgress({ current: 0, total: files.project.targetChapterCount });
+    setBatchProgress({ current: 0, total: files.project.targetChapterCount, runCurrent: 0, runTotal: targetCount });
 
     let latestChapters = files.chapters;
     let generatedCount = 0;
@@ -700,7 +701,7 @@ export default function Home() {
     for (let index = 0; index < targetCount; index += 1) {
       if (batchPausedRef.current) break;
       const nextNumber = getNextChapterNumber(latestChapters);
-      setBatchProgress({ current: nextNumber, total: files.project.targetChapterCount });
+      setBatchProgress({ current: nextNumber, total: files.project.targetChapterCount, runCurrent: index + 1, runTotal: targetCount });
 
       const data = await requestJson<ChapterPlanBatchResponse>("/api/projects/" + selectedId + "/chapters/plan", {
         method: "POST",
@@ -757,7 +758,7 @@ export default function Home() {
     );
   }
 
-  async function regenerateChapterOutline(chapter: Chapter, overwriteDraftContent = false) {
+  async function regenerateChapterOutline(chapter: Chapter, overwriteDraftContent = false, refineDirection?: string) {
     if (!selectedId) return;
     if (overwriteDraftContent && !window.confirm("这会清空当前章节正文并重生成大纲，确认继续吗？")) return;
     await runTask(
@@ -770,6 +771,7 @@ export default function Home() {
             batchSize: 1,
             regenerate: true,
             overwriteDraftContent,
+            refineDirection,
           }),
         });
         setFiles((current) => (current ? { ...current, chapters: data.chapters } : current));
@@ -860,7 +862,7 @@ export default function Home() {
     }
   }
 
-  async function draftSpecificChapter(chapter: Pick<Chapter, "id" | "number" | "title" | "outline" | "targetWordCount">) {
+  async function draftSpecificChapter(chapter: Pick<Chapter, "id" | "number" | "title" | "outline" | "targetWordCount">, refineDirection?: string) {
     if (!selectedId) return;
     await runTask(
       async (setStage) => {
@@ -872,6 +874,7 @@ export default function Home() {
             title: chapter.title,
             outline: chapter.outline,
             targetWordCount: chapter.targetWordCount,
+            refineDirection,
           }),
         });
         setStage("正在保存章节并定位下一章...");
@@ -930,7 +933,16 @@ export default function Home() {
         <input
           type="number"
           value={newProject.targetWordCount}
-          onChange={(event) => setNewProject({ ...newProject, targetWordCount: Number(event.target.value) })}
+          onChange={(event) => {
+            const newTotal = Math.max(500, Number(event.target.value));
+            setNewProject((prev) => ({
+              ...prev,
+              targetWordCount: newTotal,
+              defaultChapterWordCount: prev.targetChapterCount > 0
+                ? Math.max(500, Math.round(newTotal / prev.targetChapterCount))
+                : prev.defaultChapterWordCount,
+            }));
+          }}
         />
       </label>
       <label className="label">
@@ -938,7 +950,14 @@ export default function Home() {
         <input
           type="number"
           value={newProject.targetChapterCount}
-          onChange={(event) => setNewProject({ ...newProject, targetChapterCount: Number(event.target.value) })}
+          onChange={(event) => {
+            const chapters = Math.max(1, Number(event.target.value));
+            setNewProject((prev) => ({
+              ...prev,
+              targetChapterCount: chapters,
+              targetWordCount: chapters * prev.defaultChapterWordCount,
+            }));
+          }}
         />
       </label>
       <label className="label">
@@ -946,7 +965,14 @@ export default function Home() {
         <input
           type="number"
           value={newProject.defaultChapterWordCount}
-          onChange={(event) => setNewProject({ ...newProject, defaultChapterWordCount: Number(event.target.value) })}
+          onChange={(event) => {
+            const perChapter = Math.max(500, Number(event.target.value));
+            setNewProject((prev) => ({
+              ...prev,
+              defaultChapterWordCount: perChapter,
+              targetWordCount: prev.targetChapterCount * perChapter,
+            }));
+          }}
         />
       </label>
     </div>
@@ -994,7 +1020,11 @@ export default function Home() {
         {isBatchRunning && batchProgress ? (
           <div className="card progress-panel stack">
             <strong>{batchModeRef.current === "outline" ? "生成章节大纲" : "生成正文"}</strong>
-            <p>正在生成第 {batchProgress.current} / {batchProgress.total} 章{batchModeRef.current === "outline" ? "大纲" : "正文"}...</p>
+            <p>
+              第 {batchProgress.current} / {batchProgress.total} 章
+              {batchProgress.runTotal ? `（本次 ${batchProgress.runCurrent}/${batchProgress.runTotal}）` : ""}
+              正在生成{batchModeRef.current === "outline" ? "大纲" : "正文"}...
+            </p>
             <div className="chapter-actions">
               <button onClick={togglePause}>
                 {batchPausedRef.current ? "继续生成" : "暂停"}
@@ -1104,10 +1134,17 @@ export default function Home() {
         </details>
 
         {!selectedProject || !files ? (
+          <section className="card stack">
+            <h2>篇幅设置</h2>
+            {lengthInputs}
+          </section>
+        ) : null}
+
+        {!selectedProject || !files ? (
           <section className="grid grid-3">
             <div className="card stack">
               <h2>1. 我已经有创意</h2>
-              <p className="muted">直接填写标题、类型、篇幅和初始创意，创建小说项目。</p>
+              <p className="muted">直接填写标题、类型和初始创意，创建小说项目。</p>
               <label className="label">
                 标题
                 <input value={newProject.title} onChange={(event) => setNewProject({ ...newProject, title: event.target.value })} />
@@ -1116,7 +1153,6 @@ export default function Home() {
                 类型标签
                 <input placeholder="玄幻, 悬疑, 都市" value={newProject.genre} onChange={(event) => setNewProject({ ...newProject, genre: event.target.value })} />
               </label>
-              {lengthInputs}
               <label className="label">
                 初始创意
                 <textarea value={newProject.premise} onChange={(event) => setNewProject({ ...newProject, premise: event.target.value })} />
@@ -1126,8 +1162,7 @@ export default function Home() {
 
             <div className="card stack">
               <h2>2. 我想先和 AI 构思</h2>
-              <p className="muted">还没有完整创意时，可以先用一句话描述方向；创建项目时会使用左侧/当前篇幅设置。</p>
-              {lengthInputs}
+              <p className="muted">还没有完整创意时，可以先用一句话描述方向。</p>
               <textarea
                 placeholder="例如：我想写一篇赛博修仙风格的小说，主角是底层维修工。"
                 value={globalIdeaInput}
@@ -1145,7 +1180,6 @@ export default function Home() {
             <div className="card stack">
               <h2>3. 我想拆解参考作品</h2>
               <p className="muted">上传 txt/docx、粘贴文本或输入 URL。系统只提炼结构和风格指南，不复制原文。</p>
-              {lengthInputs}
               {sourceInput}
               <button disabled={busy} onClick={deconstructGlobalSource}>拆解结构与风格</button>
               {globalSource ? (
@@ -1374,6 +1408,26 @@ export default function Home() {
                           <button className="button-secondary" disabled={!chapter.content.trim()} onClick={() => copyText(chapter.content, `第 ${chapter.number} 章`)}>
                             复制本章正文
                           </button>
+                        </div>
+                        <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 8 }}>
+                          <input
+                            placeholder="润色方向：如加强悬疑感、增加对话..."
+                            value={refineDirs[chapter.id] || ""}
+                            onChange={(e) => setRefineDirs((prev) => ({ ...prev, [chapter.id]: e.target.value }))}
+                            style={{ flex: 1 }}
+                          />
+                          <button className="button-ghost" style={{ fontSize: 12, whiteSpace: "nowrap" }} disabled={busy || !refineDirs[chapter.id]?.trim()} onClick={() => {
+                            const dir = refineDirs[chapter.id];
+                            if (dir?.trim()) void regenerateChapterOutline(chapter, false, dir.trim());
+                          }}>按反馈润色大纲</button>
+                          {chapter.content.trim() ? (
+                            <button className="button-ghost" style={{ fontSize: 12, whiteSpace: "nowrap" }} disabled={busy || !refineDirs[chapter.id]?.trim()} onClick={() => {
+                              const dir = refineDirs[chapter.id];
+                              if (dir?.trim() && window.confirm("这会覆盖当前正文，确认继续吗？")) {
+                                void draftSpecificChapter({ ...chapter, ...edit }, dir.trim());
+                              }
+                            }}>按反馈重写正文</button>
+                          ) : null}
                         </div>
                         <div className="grid grid-2">
                           <label className="label">

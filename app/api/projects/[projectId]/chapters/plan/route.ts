@@ -18,6 +18,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
       batchSize?: number;
       regenerate?: boolean;
       overwriteDraftContent?: boolean;
+      refineDirection?: string;
     };
     const files = await getProject(projectId);
 
@@ -48,6 +49,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
         regenerate: body.regenerate,
         existingChapter: existingForRegenerate,
         sourceGuidance: files.sources[0]?.guidance || "",
+        refineDirection: body.refineDirection,
       }),
       maxTokens: 2500,
     });

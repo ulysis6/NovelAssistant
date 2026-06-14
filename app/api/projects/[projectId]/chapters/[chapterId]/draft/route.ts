@@ -9,7 +9,7 @@ import type { FinishReason } from "@/types/model";
 export async function POST(request: Request, context: { params: Promise<{ projectId: string; chapterId: string }> }) {
   try {
     const { projectId, chapterId } = await context.params;
-    const body = (await request.json()) as { number?: number; title?: string; outline?: string; targetWordCount?: number };
+    const body = (await request.json()) as { number?: number; title?: string; outline?: string; targetWordCount?: number; refineDirection?: string };
     const files = await getProject(projectId);
     const chapterNumber = Number(body.number || files.chapters.length + 1);
     const existing = files.chapters.find((chapter) => chapter.id === chapterId || chapter.number === chapterNumber);
@@ -31,6 +31,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
         targetWordCount,
         sourceGuidance: files.sources[0]?.guidance || "",
         recentSummaries,
+        refineDirection: body.refineDirection,
       }),
       maxTokens: 6000,
     });
@@ -49,6 +50,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
           targetWordCount,
           sourceGuidance: files.sources[0]?.guidance || "",
           recentSummaries,
+          refineDirection: body.refineDirection,
         }),
         maxTokens: 6000 + attempt * 2000,
       });

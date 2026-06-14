@@ -400,6 +400,7 @@ export function chapterOutlineBatchPrompt(params: {
   regenerate?: boolean;
   existingChapter?: Chapter;
   sourceGuidance?: string;
+  refineDirection?: string;
 }) {
   const endChapter = params.startChapter + params.batchSize - 1;
   const sceneInventory = buildSceneInventory(
@@ -432,6 +433,11 @@ ${expansionNote}
 ${params.outline}
 
 ${sceneInventory}
+
+${params.refineDirection ? `【用户反馈调整方向】
+${params.refineDirection}
+
+请根据以上反馈方向优化本章大纲。保留原大纲的核心事件和推进逻辑，在基础上按反馈方向调整场景设计、人物互动和情节侧重。不要忽略已有章节的连续性。\n` : ""}
 
 要求：
 1. ${params.regenerate ? `只重写第 ${params.startChapter} 章，不要生成其他章节。` : `只生成第 ${params.startChapter} 章到第 ${endChapter} 章，不要多写。`}
@@ -516,6 +522,7 @@ export function chapterPrompt(params: {
   targetWordCount: number;
   sourceGuidance?: string;
   recentSummaries?: string[];
+  refineDirection?: string;
 }) {
   const recent = params.recentSummaries && params.recentSummaries.length > 0
     ? params.recentSummaries.slice(-3).join("\n\n")
@@ -549,6 +556,12 @@ ${recent || "暂无已写章节。"}
 当前章节：第 ${params.chapterNumber} 章《${params.chapterTitle}》
 本章目标字数：约 ${params.targetWordCount} 字，允许浮动 15%（建议 ${minWords}-${maxWords} 字）
 当前章节大纲：
+${params.chapterOutline || "暂无"}
+
+${params.refineDirection ? `【用户反馈调整方向】
+${params.refineDirection}
+
+请根据以上反馈方向重写本章正文。保留本章大纲的核心事件和已有正文的连续性起点，在此基础上按反馈方向调整叙事节奏、场景呈现、人物互动和语言风格。不要推翻已有情节推进，而是在现有框架内优化表达和呈现方式。\n` : ""}
 
 写作要求：
 1. 只输出正文，不要输出解释、提纲或总结。
