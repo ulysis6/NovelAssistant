@@ -1,4 +1,5 @@
 import { fail, ok } from "@/lib/api";
+import { assessContentAfterEdit } from "@/lib/novel/assessment";
 import { deleteChapter, listChapters, saveChapter } from "@/lib/novel/store";
 
 export async function GET(_request: Request, context: { params: Promise<{ projectId: string }> }) {
@@ -25,15 +26,22 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     const existingChapters = await listChapters(projectId);
     const existing = existingChapters.find((chapter) => chapter.id === body.id || chapter.number === number);
     const content = body.content ?? existing?.content ?? "";
+    const targetWordCount = body.targetWordCount ?? existing?.targetWordCount;
+    const contentChanged = content !== existing?.content;
+
+    const assessment = contentChanged && body.content !== undefined
+      ? assessContentAfterEdit(content, targetWordCount ?? 2000)
+      : undefined;
+
     const chapter = await saveChapter(projectId, {
       id: body.id || existing?.id,
       number,
       title: body.title ?? existing?.title ?? "",
       outline: body.outline ?? existing?.outline ?? "",
       content,
-      targetWordCount: body.targetWordCount ?? existing?.targetWordCount,
-      completionStatus: content === existing?.content ? existing?.completionStatus : undefined,
-      completionNotes: content === existing?.content ? existing?.completionNotes : undefined,
+      targetWordCount: targetWordCount ?? existing?.targetWordCount,
+      completionStatus: assessment?.status ?? (contentChanged ? undefined : existing?.completionStatus),
+      completionNotes: assessment?.notes ?? (contentChanged ? undefined : existing?.completionNotes),
     });
     return ok({ chapter });
   } catch (error) {

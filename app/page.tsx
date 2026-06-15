@@ -56,6 +56,7 @@ type ChapterForm = {
   title: string;
   outline: string;
   targetWordCount: number;
+  content?: string;
 };
 
 const DEFAULT_TARGET_WORD_COUNT = 120_000;
@@ -275,6 +276,7 @@ export default function Home() {
     targetWordCount: DEFAULT_CHAPTER_WORD_COUNT,
   });
   const [chapterEdits, setChapterEdits] = useState<Record<string, ChapterForm>>({});
+  const [contentEditMode, setContentEditMode] = useState<Record<string, boolean>>({});
   const [refineDirs, setRefineDirs] = useState<Record<string, string>>({});
   const [chatInput, setChatInput] = useState("");
   const [globalIdeaInput, setGlobalIdeaInput] = useState("");
@@ -408,6 +410,7 @@ export default function Home() {
       title: chapter.title,
       outline: chapter.outline,
       targetWordCount: chapter.targetWordCount,
+      content: chapter.content,
     };
   }
 
@@ -728,12 +731,12 @@ export default function Home() {
     }
   }
 
-  async function saveChapterOutline(chapter: Chapter) {
+  async function saveChapterOutline(chapter: Chapter, saveContent = false) {
     if (!selectedId) return;
     const edit = getChapterEdit(chapter);
     await runTask(
       async (setStage) => {
-        setStage(`正在保存第 ${chapter.number} 章大纲...`);
+        setStage(saveContent ? `正在保存第 ${chapter.number} 章正文...` : `正在保存第 ${chapter.number} 章大纲...`);
         const data = await requestJson<{ chapter: Chapter }>(`/api/projects/${selectedId}/chapters`, {
           method: "POST",
           body: JSON.stringify({
@@ -742,6 +745,7 @@ export default function Home() {
             title: edit.title,
             outline: edit.outline,
             targetWordCount: edit.targetWordCount,
+            ...(saveContent && edit.content !== undefined ? { content: edit.content } : {}),
           }),
         });
         setFiles((current) => {
@@ -750,11 +754,14 @@ export default function Home() {
         });
         setChapterEdits((current) => {
           const next = { ...current };
-          delete next[chapter.id];
+          if (!saveContent) delete next[chapter.id];
           return next;
         });
+        if (saveContent) {
+          setContentEditMode((prev) => ({ ...prev, [chapter.id]: false }));
+        }
       },
-      { name: `保存第 ${chapter.number} 章大纲`, initialStage: "正在准备章节大纲...", success: `第 ${chapter.number} 章大纲已保存。` }
+      { name: `保存第 ${chapter.number} 章`, initialStage: "正在准备...", success: `第 ${chapter.number} 章已保存。` }
     );
   }
 
@@ -1443,7 +1450,26 @@ export default function Home() {
                           章节大纲
                           <textarea value={edit.outline} onChange={(event) => updateChapterEdit(chapter.id, { ...edit, outline: event.target.value })} />
                         </label>
-                        {chapter.content.trim() ? <pre>{chapter.content}</pre> : <pre>{stripHeading(chapter.outline)}</pre>}
+                        {chapter.content.trim() ? (
+                          contentEditMode[chapter.id] ? (
+                            <div className="stack" style={{ gap: 8 }}>
+                              <textarea
+                                value={edit.content || ""}
+                                onChange={(event) => updateChapterEdit(chapter.id, { ...edit, content: event.target.value })}
+                                style={{ minHeight: 300 }}
+                              />
+                              <div className="chapter-actions">
+                                <button onClick={() => saveChapterOutline(chapter, true)}>保存正文</button>
+                                <button className="button-secondary" onClick={() => setContentEditMode((prev) => ({ ...prev, [chapter.id]: false }))}>取消</button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div>
+                              <button className="button-ghost" style={{ fontSize: 12, marginBottom: 8 }} onClick={() => setContentEditMode((prev) => ({ ...prev, [chapter.id]: true }))}>编辑正文</button>
+                              <pre>{chapter.content}</pre>
+                            </div>
+                          )
+                        ) : <pre>{stripHeading(chapter.outline)}</pre>}
                       </details>
                     );
                   })}
